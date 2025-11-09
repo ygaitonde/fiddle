@@ -620,12 +620,12 @@ describe('EditorMosaic', () => {
       expect(editorMosaic.isEdited).toBe(true);
     });
 
-    it('keeps new file clean when renaming clean files but marks project edited', () => {
+    it('marks renamed clean files as dirty', () => {
       const newId = 'renamed.js' as EditorId;
 
       editorMosaic.renameFile(id, newId);
 
-      expect(editorMosaic.isFileDirty(newId)).toBe(false);
+      expect(editorMosaic.isFileDirty(newId)).toBe(true);
       expect(editorMosaic.isEdited).toBe(true);
     });
 
@@ -650,7 +650,7 @@ describe('EditorMosaic', () => {
       expect(editorMosaic.isFileDirty(id)).toBe(true);
       expect(editorMosaic.isEdited).toBe(true);
 
-      editorMosaic.markSaved('missing.js' as EditorId);
+      editorMosaic.markSaved('missing.js');
       expect(editorMosaic.isFileDirty(id)).toBe(true);
       expect(editorMosaic.isEdited).toBe(true);
     });

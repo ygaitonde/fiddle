@@ -320,10 +320,8 @@ export class EditorMosaic {
       );
     }
 
-    const wasDirty = this.isFileDirty(oldId);
-    const hadBaseline = this.savedVersions.has(oldId);
     this.addFile(newId, this.value(oldId).trim(), {
-      markSaved: hadBaseline && !wasDirty,
+      markSaved: false,
     });
     this.remove(oldId);
   }
