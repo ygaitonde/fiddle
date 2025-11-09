@@ -245,6 +245,19 @@ describe('EditorMosaic', () => {
       editorMosaic.addNewFile('foo.js');
       expect(editorMosaic.isEdited).toBe(true);
     });
+
+    it('marks new files as dirty until saved', () => {
+      editorMosaic.set(createEditorValues());
+      const id = 'new-file.js' as EditorId;
+
+      editorMosaic.addNewFile(id);
+
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+      editorMosaic.markSaved(id);
+      expect(editorMosaic.isFileDirty(id)).toBe(false);
+      expect(editorMosaic.isEdited).toBe(false);
+    });
   });
 
   describe('renameFile()', () => {
@@ -262,6 +275,15 @@ describe('EditorMosaic', () => {
       editorMosaic.isEdited = false;
       editorMosaic.remove('renderer.js');
       expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('cleans up saved version tracking', () => {
+      const id = 'renderer.js' as EditorId;
+      editorMosaic.set(createEditorValues());
+      editorMosaic.remove(id);
+
+      editorMosaic.addNewFile(id, '// fresh content');
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
     });
   });
 
@@ -546,6 +568,129 @@ describe('EditorMosaic', () => {
       expect(changeCount).toBe(1);
 
       dispose();
+    });
+  });
+
+  describe('dirty file tracking', () => {
+    const id = MAIN_JS;
+    let editor: Editor;
+
+    beforeEach(() => {
+      editor = new MonacoEditorMock() as unknown as Editor;
+      editorMosaic.set({ [id]: '// initial content' });
+      editorMosaic.addEditor(id, editor);
+    });
+
+    it('initializes loaded files as clean', () => {
+      expect(editorMosaic.isFileDirty(id)).toBe(false);
+    });
+
+    it('detects edits via model version changes', () => {
+      editor.setValue('// modified');
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+    });
+
+    it('resets baseline when markSaved is called', () => {
+      editor.setValue('// modified');
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+
+      editorMosaic.markSaved(id);
+      expect(editorMosaic.isFileDirty(id)).toBe(false);
+      expect(editorMosaic.isEdited).toBe(false);
+    });
+
+    it('markAllSaved() marks every file clean', () => {
+      const otherId = 'extra.js' as EditorId;
+      editorMosaic.addNewFile(otherId, '// temp');
+      expect(editorMosaic.isEdited).toBe(true);
+      editorMosaic.markAllSaved();
+
+      expect(editorMosaic.isFileDirty(id)).toBe(false);
+      expect(editorMosaic.isFileDirty(otherId)).toBe(false);
+      expect(editorMosaic.isEdited).toBe(false);
+    });
+
+    it('throws when markSaved is called without ids', () => {
+      expect(() => editorMosaic.markSaved()).toThrow(
+        'markSaved requires at least one EditorId',
+      );
+    });
+
+    it('keeps dirty state when renaming dirty files', () => {
+      editor.setValue('// modified');
+      const newId = 'renamed.js' as EditorId;
+
+      editorMosaic.renameFile(id, newId);
+
+      expect(editorMosaic.isFileDirty(newId)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('marks renamed clean files as dirty', () => {
+      const newId = 'renamed.js' as EditorId;
+
+      editorMosaic.renameFile(id, newId);
+
+      expect(editorMosaic.isFileDirty(newId)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('only clears isEdited when every file is clean', () => {
+      const otherId = 'extra.js' as EditorId;
+      editorMosaic.addNewFile(otherId, '// temp');
+      editor.setValue('// modified');
+
+      editorMosaic.markSaved(otherId);
+
+      expect(editorMosaic.isFileDirty(otherId)).toBe(false);
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('retains dirty state when markSaved is called with unknown ids', () => {
+      const otherId = 'extra.js' as EditorId;
+      editorMosaic.addNewFile(otherId, '// temp');
+      editorMosaic.markSaved(otherId);
+
+      editor.setValue('// dirty change');
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+
+      editorMosaic.markSaved('missing.js' as EditorId);
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('detects edits while a file is hidden', () => {
+      editorMosaic.hide(id);
+      expect(editorMosaic.files.get(id)).toBe(EditorPresence.Hidden);
+
+      editorMosaic.markSaved(id);
+      expect(editorMosaic.isFileDirty(id)).toBe(false);
+      expect(editorMosaic.isEdited).toBe(false);
+
+      monaco.latestModel.setValue('// hidden change');
+
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+      expect(editorMosaic.isEdited).toBe(true);
+    });
+
+    it('treats unknown files as clean', () => {
+      expect(editorMosaic.isFileDirty('does-not-exist.js' as EditorId)).toBe(
+        false,
+      );
+    });
+
+    it('resets dirty tracking on set()', () => {
+      editor.setValue('// modified');
+      expect(editorMosaic.isFileDirty(id)).toBe(true);
+
+      const fresh = createEditorValues();
+      editorMosaic.set(fresh);
+
+      for (const file of Object.keys(fresh)) {
+        expect(editorMosaic.isFileDirty(file as EditorId)).toBe(false);
+      }
     });
   });
 });

@@ -178,7 +178,7 @@ export const GistActionButton = observer(
 
         if (description) {
           if (await this.publishGist(description)) {
-            appState.editorMosaic.isEdited = false;
+            appState.editorMosaic.markAllSaved();
           }
         }
       } finally {
@@ -214,7 +214,7 @@ export const GistActionButton = observer(
           files,
         });
 
-        appState.editorMosaic.isEdited = false;
+        appState.editorMosaic.markAllSaved();
         console.log('Updating: Updating done', { gist });
 
         if (!silent) {

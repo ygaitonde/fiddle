@@ -1,4 +1,11 @@
-import { action, computed, makeObservable, observable, reaction } from 'mobx';
+import {
+  ObservableMap,
+  action,
+  computed,
+  makeObservable,
+  observable,
+  reaction,
+} from 'mobx';
 import * as MonacoType from 'monaco-editor';
 import { MosaicDirection, MosaicNode, getLeaves } from 'react-mosaic-component';
 
@@ -58,11 +65,22 @@ export class EditorMosaic {
 
   private readonly backups = new Map<EditorId, EditorBackup>();
   private readonly editors = new Map<EditorId, Editor>();
+  private readonly savedVersions: ObservableMap<EditorId, number> =
+    observable.map<EditorId, number>();
+  private readonly modelVersionIds: ObservableMap<EditorId, number> =
+    observable.map<EditorId, number>();
+  private readonly modelListeners = new Map<EditorId, MonacoType.IDisposable>();
 
   constructor() {
     makeObservable<
       EditorMosaic,
-      'backups' | 'editors' | 'addFile' | 'setVisible' | 'setEditorFromBackup'
+      | 'backups'
+      | 'savedVersions'
+      | 'modelVersionIds'
+      | 'editors'
+      | 'addFile'
+      | 'setVisible'
+      | 'setEditorFromBackup'
     >(this, {
       isEdited: observable,
       focusedFile: observable,
@@ -70,6 +88,8 @@ export class EditorMosaic {
       numVisible: computed,
       mosaic: observable,
       backups: observable,
+      savedVersions: observable,
+      modelVersionIds: observable,
       editors: observable,
       setFocusedFile: action,
       resetLayout: action,
@@ -91,18 +111,6 @@ export class EditorMosaic {
     reaction(
       () => this.mosaic,
       () => this.layout(),
-    );
-
-    // whenever isEdited is set, stop or start listening to edits again.
-    reaction(
-      () => this.isEdited,
-      () => {
-        if (this.isEdited) {
-          this.ignoreAllEdits();
-        } else {
-          this.observeAllEdits();
-        }
-      },
     );
   }
 
@@ -129,6 +137,10 @@ export class EditorMosaic {
     // except for this.editors -- we recycle editors below in setFile()
     this.backups.clear();
     this.mosaic = null;
+    for (const disposable of this.modelListeners.values()) disposable.dispose();
+    this.modelListeners.clear();
+    this.savedVersions.clear();
+    this.modelVersionIds.clear();
 
     // add the files to the mosaic, recycling existing editors when possible.
     const values = new Map(Object.entries(valuesIn)) as Map<EditorId, string>;
@@ -141,7 +153,13 @@ export class EditorMosaic {
   }
 
   /** Add a file. If we already have a file with that name, replace it. */
-  private addFile(id: EditorId, value: string) {
+  private addFile(
+    id: EditorId,
+    value: string,
+    options: { markSaved?: boolean } = {},
+  ) {
+    const { markSaved = true } = options;
+
     if (
       id.endsWith('.json') &&
       [PACKAGE_NAME, 'package-lock.json'].includes(id)
@@ -162,13 +180,19 @@ export class EditorMosaic {
     const language = monacoLanguage(id);
     const model = monaco.editor.createModel(value, language);
     model.updateOptions({ tabSize: 2 });
+    this.observeModel(id, model);
+    if (markSaved) {
+      this.savedVersions.set(id, model.getAlternativeVersionId());
+    } else {
+      this.savedVersions.delete(id);
+    }
 
     // if we have an editor available, use the monaco model now.
     // otherwise, save the file in `this.backups` for future use.
     const backup: EditorBackup = { model };
     const editor = this.editors.get(id);
     if (editor) {
-      this.setEditorFromBackup(editor, backup);
+      this.setEditorFromBackup(id, editor, backup);
     } else {
       this.backups.set(id, backup);
     }
@@ -250,6 +274,8 @@ export class EditorMosaic {
 
   /** Remove the specified file and its editor */
   public remove(id: EditorId) {
+    this.disposeModelListener(id);
+    this.savedVersions.delete(id);
     this.editors.delete(id);
     this.backups.delete(id);
     this.setVisible(getLeaves(this.mosaic).filter((v) => v !== id));
@@ -264,15 +290,18 @@ export class EditorMosaic {
 
     this.backups.delete(id);
     this.editors.set(id, editor);
-    this.setEditorFromBackup(editor, backup);
+    this.setEditorFromBackup(id, editor, backup);
   }
 
   /** Populate a MonacoEditor with the file's contents */
-  private setEditorFromBackup(editor: Editor, backup: EditorBackup) {
-    this.ignoreEdits(editor); // pause this so that isEdited doesn't get set
+  private setEditorFromBackup(
+    id: EditorId,
+    editor: Editor,
+    backup: EditorBackup,
+  ) {
     if (backup.viewState) editor.restoreViewState(backup.viewState);
     editor.setModel(backup.model);
-    this.observeEdits(editor); // resume
+    this.observeModel(id, backup.model);
   }
 
   /** Add a new file to the mosaic */
@@ -289,7 +318,7 @@ export class EditorMosaic {
       );
     }
 
-    this.addFile(id, value);
+    this.addFile(id, value, { markSaved: false });
   }
 
   /** Rename a file in the mosaic */
@@ -310,7 +339,9 @@ export class EditorMosaic {
       );
     }
 
-    this.addFile(newId, this.value(oldId).trim());
+    this.addFile(newId, this.value(oldId).trim(), {
+      markSaved: false,
+    });
     this.remove(oldId);
   }
 
@@ -327,6 +358,40 @@ export class EditorMosaic {
     return Object.fromEntries(
       [...this.files].map(([id]) => [id, this.value(id)]),
     );
+  }
+
+  public isFileDirty(id: EditorId): boolean {
+    const model = this.modelFor(id);
+    if (!model) return false;
+    const savedVersion = this.savedVersions.get(id);
+    const currentVersion = this.modelVersionIds.get(id);
+    if (currentVersion === undefined) return false;
+    const isDirty =
+      savedVersion === undefined || savedVersion !== currentVersion;
+    return isDirty;
+  }
+
+  public markSaved(...ids: EditorId[]) {
+    if (!ids.length) {
+      throw new Error('markSaved requires at least one EditorId');
+    }
+
+    this.markSavedInternal(ids);
+  }
+
+  public markAllSaved() {
+    this.markSavedInternal([...this.files.keys()]);
+  }
+
+  private markSavedInternal(ids: EditorId[]) {
+    for (const id of ids) {
+      const model = this.modelFor(id);
+      if (!model) continue;
+      const versionId = model.getAlternativeVersionId();
+      this.savedVersions.set(id, versionId);
+    }
+
+    this.isEdited = [...this.files.keys()].some((id) => this.isFileDirty(id));
   }
 
   /// misc utilities
@@ -357,24 +422,26 @@ export class EditorMosaic {
 
   //=== Listen for user edits
 
-  private ignoreAllEdits() {
-    for (const editor of this.editors.values()) this.ignoreEdits(editor);
+  private modelFor(id: EditorId) {
+    return this.editors.get(id)?.getModel() ?? this.backups.get(id)?.model;
   }
 
-  private ignoreEdits(editor: Editor) {
-    editor.onDidChangeModelContent(() => {
-      // no-op
+  private observeModel(id: EditorId, model: MonacoType.editor.ITextModel) {
+    this.disposeModelListener(id);
+    const updateVersion = () => {
+      this.modelVersionIds.set(id, model.getAlternativeVersionId());
+    };
+    updateVersion();
+    const disposable = model.onDidChangeContent(() => {
+      this.isEdited = true;
+      updateVersion();
     });
+    this.modelListeners.set(id, disposable);
   }
 
-  private observeAllEdits() {
-    for (const editor of this.editors.values()) this.observeEdits(editor);
-  }
-
-  private observeEdits(editor: Editor) {
-    const disposable = editor.onDidChangeModelContent(() => {
-      this.isEdited ||= true;
-      disposable.dispose();
-    });
+  private disposeModelListener(id: EditorId) {
+    this.modelListeners.get(id)?.dispose();
+    this.modelListeners.delete(id);
+    this.modelVersionIds.delete(id);
   }
 }

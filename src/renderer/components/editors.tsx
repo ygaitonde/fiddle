@@ -180,12 +180,44 @@ export const Editors = observer(
       id: EditorId,
     ): JSX.Element {
       const { appState } = this.props;
+      const isDirty = appState.editorMosaic.isFileDirty(id);
 
       return (
         <div role="toolbar">
           {/* Left */}
           <div>
-            <h5>{title}</h5>
+            <h5
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                margin: 0,
+              }}
+            >
+              {isDirty && (
+                <span
+                  style={{
+                    display: 'inline-block',
+                    width: '14px',
+                    height: '14px',
+                    borderRadius: '50%',
+                    backgroundColor: '#ff0000',
+                    border: '2px solid #cc0000',
+                    boxShadow: '0 0 6px rgba(255, 0, 0, 1)',
+                    animation: 'pulse 1.5s ease-in-out infinite',
+                  }}
+                  title="File has unsaved changes"
+                />
+              )}
+              <span
+                style={{
+                  fontWeight: isDirty ? 'bold' : 'normal',
+                  color: isDirty ? '#ff0000' : 'inherit',
+                }}
+              >
+                {title}
+              </span>
+            </h5>
           </div>
           {/* Middle */}
           <div />
