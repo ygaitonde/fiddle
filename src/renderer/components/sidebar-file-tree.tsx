@@ -49,15 +49,19 @@ export const SidebarFileTree = observer(
         .map(([editorId, presence], index) => {
           const visibilityIcon =
             presence !== EditorPresence.Hidden ? 'eye-open' : 'eye-off';
+          const isDirty = editorMosaic.isFileDirty(editorId);
 
           return {
             isSelected: focusedFile === editorId,
             id: index,
             hasCaret: false,
             icon: 'document',
+            className: isDirty ? 'file-dirty' : undefined,
             label: (
               <ContextMenu2
-                className="pointer"
+                className={classNames('pointer', {
+                  'file-dirty-label': isDirty,
+                })}
                 onClick={() => this.setFocusedFile(editorId)}
                 content={
                   <Menu>
@@ -77,7 +81,32 @@ export const SidebarFileTree = observer(
                   </Menu>
                 }
               >
-                {String(editorId)}
+                <span
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                >
+                  {isDirty && (
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        width: '12px',
+                        height: '12px',
+                        borderRadius: '50%',
+                        backgroundColor: '#ff0000',
+                        border: '2px solid #cc0000',
+                        boxShadow: '0 0 4px rgba(255, 0, 0, 0.8)',
+                      }}
+                      title="File has unsaved changes"
+                    />
+                  )}
+                  <span
+                    style={{
+                      fontWeight: isDirty ? 'bold' : 'normal',
+                      color: isDirty ? '#ff0000' : 'inherit',
+                    }}
+                  >
+                    {String(editorId)}
+                  </span>
+                </span>
               </ContextMenu2>
             ),
             secondaryLabel: (

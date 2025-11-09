@@ -599,15 +599,21 @@ describe('EditorMosaic', () => {
       expect(editorMosaic.isEdited).toBe(false);
     });
 
-    it('markSaved() defaults to all files', () => {
+    it('markAllSaved() marks every file clean', () => {
       const otherId = 'extra.js' as EditorId;
       editorMosaic.addNewFile(otherId, '// temp');
       expect(editorMosaic.isEdited).toBe(true);
-      editorMosaic.markSaved();
+      editorMosaic.markAllSaved();
 
       expect(editorMosaic.isFileDirty(id)).toBe(false);
       expect(editorMosaic.isFileDirty(otherId)).toBe(false);
       expect(editorMosaic.isEdited).toBe(false);
+    });
+
+    it('throws when markSaved is called without ids', () => {
+      expect(() => editorMosaic.markSaved()).toThrow(
+        'markSaved requires at least one EditorId',
+      );
     });
 
     it('keeps dirty state when renaming dirty files', () => {
@@ -650,7 +656,7 @@ describe('EditorMosaic', () => {
       expect(editorMosaic.isFileDirty(id)).toBe(true);
       expect(editorMosaic.isEdited).toBe(true);
 
-      editorMosaic.markSaved('missing.js');
+      editorMosaic.markSaved('missing.js' as EditorId);
       expect(editorMosaic.isFileDirty(id)).toBe(true);
       expect(editorMosaic.isEdited).toBe(true);
     });

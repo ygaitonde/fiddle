@@ -1,4 +1,11 @@
-import { action, computed, makeObservable, observable, reaction } from 'mobx';
+import {
+  ObservableMap,
+  action,
+  computed,
+  makeObservable,
+  observable,
+  reaction,
+} from 'mobx';
 import * as MonacoType from 'monaco-editor';
 import { MosaicDirection, MosaicNode, getLeaves } from 'react-mosaic-component';
 
@@ -58,13 +65,22 @@ export class EditorMosaic {
 
   private readonly backups = new Map<EditorId, EditorBackup>();
   private readonly editors = new Map<EditorId, Editor>();
-  private readonly savedVersions = new Map<EditorId, number>();
+  private readonly savedVersions: ObservableMap<EditorId, number> =
+    observable.map<EditorId, number>();
+  private readonly modelVersionIds: ObservableMap<EditorId, number> =
+    observable.map<EditorId, number>();
   private readonly modelListeners = new Map<EditorId, MonacoType.IDisposable>();
 
   constructor() {
     makeObservable<
       EditorMosaic,
-      'backups' | 'editors' | 'addFile' | 'setVisible' | 'setEditorFromBackup'
+      | 'backups'
+      | 'savedVersions'
+      | 'modelVersionIds'
+      | 'editors'
+      | 'addFile'
+      | 'setVisible'
+      | 'setEditorFromBackup'
     >(this, {
       isEdited: observable,
       focusedFile: observable,
@@ -72,6 +88,8 @@ export class EditorMosaic {
       numVisible: computed,
       mosaic: observable,
       backups: observable,
+      savedVersions: observable,
+      modelVersionIds: observable,
       editors: observable,
       setFocusedFile: action,
       resetLayout: action,
@@ -122,6 +140,7 @@ export class EditorMosaic {
     for (const disposable of this.modelListeners.values()) disposable.dispose();
     this.modelListeners.clear();
     this.savedVersions.clear();
+    this.modelVersionIds.clear();
 
     // add the files to the mosaic, recycling existing editors when possible.
     const values = new Map(Object.entries(valuesIn)) as Map<EditorId, string>;
@@ -345,21 +364,31 @@ export class EditorMosaic {
     const model = this.modelFor(id);
     if (!model) return false;
     const savedVersion = this.savedVersions.get(id);
-    if (savedVersion === undefined) return true;
-    return savedVersion !== model.getAlternativeVersionId();
+    const currentVersion = this.modelVersionIds.get(id);
+    if (currentVersion === undefined) return false;
+    const isDirty =
+      savedVersion === undefined || savedVersion !== currentVersion;
+    return isDirty;
   }
 
-  public markSaved(ids?: EditorId | EditorId[]) {
-    const targets = ids
-      ? Array.isArray(ids)
-        ? ids
-        : [ids]
-      : [...this.files.keys()];
+  public markSaved(...ids: EditorId[]) {
+    if (!ids.length) {
+      throw new Error('markSaved requires at least one EditorId');
+    }
 
-    for (const id of targets) {
+    this.markSavedInternal(ids);
+  }
+
+  public markAllSaved() {
+    this.markSavedInternal([...this.files.keys()]);
+  }
+
+  private markSavedInternal(ids: EditorId[]) {
+    for (const id of ids) {
       const model = this.modelFor(id);
       if (!model) continue;
-      this.savedVersions.set(id, model.getAlternativeVersionId());
+      const versionId = model.getAlternativeVersionId();
+      this.savedVersions.set(id, versionId);
     }
 
     this.isEdited = [...this.files.keys()].some((id) => this.isFileDirty(id));
@@ -399,8 +428,13 @@ export class EditorMosaic {
 
   private observeModel(id: EditorId, model: MonacoType.editor.ITextModel) {
     this.disposeModelListener(id);
+    const updateVersion = () => {
+      this.modelVersionIds.set(id, model.getAlternativeVersionId());
+    };
+    updateVersion();
     const disposable = model.onDidChangeContent(() => {
       this.isEdited = true;
+      updateVersion();
     });
     this.modelListeners.set(id, disposable);
   }
@@ -408,5 +442,6 @@ export class EditorMosaic {
   private disposeModelListener(id: EditorId) {
     this.modelListeners.get(id)?.dispose();
     this.modelListeners.delete(id);
+    this.modelVersionIds.delete(id);
   }
 }
